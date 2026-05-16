@@ -1,7 +1,6 @@
 #include "Quantizer.h"
 
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
 
 // Quantizer.cpp — реализация квантования (p10/p90 и кодирование в M=81).
@@ -68,21 +67,16 @@ void Quantizer::fit(const std::vector<Sequence>& trainLegit) {
     }
 }
 
-int Quantizer::encode(const Sample& s) const { // квантование одного наблюдения в символ [0..80]
-    const int bV = bin3(s.v, p10_[0], p90_[0]); // квантование скорости
-    const int bDt = bin3(s.dt, p10_[1], p90_[1]); // квантование времени
-    const int bDur = bin3(s.duration, p10_[2], p90_[2]); // квантование длительности
-    const int bAng = bin3(s.angle, p10_[3], p90_[3]); // квантование угла
-
-    // кодирование в код [0..80] (основание 3).
-    const int code = ((bV * 3 + bDt) * 3 + bDur) * 3 + bAng;
-    return code;
-}
-
 std::vector<int> Quantizer::encodeSequence(const Sequence& seq) const { // квантование всей последовательности (нужно для цепей Маркова)
     std::vector<int> out; // вектор для хранения квантованных символов
     out.reserve(seq.size()); // резервируем память для вектора
-    for (const auto& s : seq) out.push_back(encode(s)); // квантуем каждое наблюдение и добавляем в вектор
+    for (const auto& s : seq) {
+        const int bV = bin3(s.v, p10_[0], p90_[0]); // квантование скорости
+        const int bDt = bin3(s.dt, p10_[1], p90_[1]); // квантование времени
+        const int bDur = bin3(s.duration, p10_[2], p90_[2]); // квантование длительности
+        const int bAng = bin3(s.angle, p10_[3], p90_[3]); // квантование угла
+        // кодирование в код [0..80] (основание 3).
+        out.push_back(((bV * 3 + bDt) * 3 + bDur) * 3 + bAng);
+    }
     return out; // возвращаем вектор квантованных символов
 }
-

@@ -8,14 +8,10 @@
 // Quantizer — квантование x_t в символ (M=81) по p10/p90 train Анны.
 class Quantizer final {
 public:
-    static constexpr int kBins = 3;
     static constexpr int kAlphabet = 81;
 
     // Обучение: считаем p10/p90 по train Анны.
     void fit(const std::vector<Sequence>& trainLegit);
-
-    // Квантование одного наблюдения в символ [0..80].
-    int encode(const Sample& s) const;
 
     // Квантование всей последовательности (нужно для цепей Маркова).
     std::vector<int> encodeSequence(const Sequence& seq) const;
@@ -32,4 +28,3 @@ private:
     static double percentile(std::vector<double> values, double q); // q in [0,1]
     static int bin3(double x, double p10, double p90);
 };
-

@@ -4,9 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 
 namespace {
 
@@ -89,17 +87,6 @@ void normalizeRows(std::vector<std::vector<double>>& A, double eps = 1e-12) {
 }
 
 } // namespace
-
-std::string Observation::toString() const {
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(4);
-    oss << "{v=" << v
-        << ", dt=" << dt
-        << ", duration=" << duration
-        << ", angle=" << angle
-        << "}";
-    return oss.str();
-}
 
 HMM::HMM(int numStates) : N_(numStates) {
     if (N_ <= 0) {
@@ -268,18 +255,6 @@ double HMM::logLikelihoodForward(const Sequence& x) const {
 
     // log P(X|λ) = logSumExp_i logAlpha[T-1][i]
     return logSumExp(logAlpha[T - 1]);
-}
-
-double HMM::avgLogLikelihoodForward(const Sequence& x) const {
-    // "Средний" log-likelihood на один шаг:
-    // score = logP(X|λ) / T
-    //
-    // Практический смысл:
-    // - если сравнивать просто logP(X|λ), то при большей длине T значение обычно становится "более отрицательным"
-    // - нормировка на T делает порог более стабильным между последовательностями разной длины
-    const double ll = logLikelihoodForward(x);
-    const double T = static_cast<double>(std::max<std::size_t>(1, x.size()));
-    return ll / T;
 }
 
 void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
@@ -469,70 +444,5 @@ void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
         }
 
     }
-}
-
-bool HMM::verify(const Sequence& x, double threshold) const {
-    // Сравниваем "нормированный" скор:
-    // score = logP(X|λ) / T
-    //
-    // Тогда threshold тоже должен быть в тех же единицах.
-    const double score = avgLogLikelihoodForward(x); // score = logP/T
-    return score >= threshold;                       // сравнение с порогом
-}
-
-std::vector<int> HMM::viterbi(const Sequence& x) const {
-    // Витерби в log-space:
-    // delta[t][j] = max_i delta[t-1][i] + logA[i][j] + logB[t][j]
-    // psi[t][j]   = argmax_i ...
-    const int T = static_cast<int>(x.size());
-    if (T == 0) return {};
-
-    std::vector<std::vector<double>> delta(T, std::vector<double>(N_, -std::numeric_limits<double>::infinity()));
-    std::vector<std::vector<int>> psi(T, std::vector<int>(N_, -1));
-
-    for (int i = 0; i < N_; ++i) {
-        // Инициализация:
-        // delta[0][i] = log(pi[i]) + logB(i, x0)
-        delta[0][i] = safeLog(pi_[i]) + logEmissionProb(i, x[0]);
-    }
-
-    for (int t = 1; t < T; ++t) {
-        for (int j = 0; j < N_; ++j) {
-            double best = -std::numeric_limits<double>::infinity();
-            int bestIdx = -1;
-            for (int i = 0; i < N_; ++i) {
-                const double s = delta[t - 1][i] + safeLog(A_[i][j]); // кандидат на лучший путь
-                if (s > best) {
-                    best = s;
-                    bestIdx = i;
-                }
-            }
-            // Добавляем эмиссию в состоянии j на шаге t.
-            delta[t][j] = best + logEmissionProb(j, x[t]);
-            // Запоминаем, из какого i пришли в j (для восстановления пути).
-            psi[t][j] = bestIdx;
-        }
-    }
-
-    // Восстановление пути
-    int lastState = 0;
-    {
-        double best = delta[T - 1][0];
-        for (int i = 1; i < N_; ++i) {
-            if (delta[T - 1][i] > best) {
-                best = delta[T - 1][i];
-                lastState = i;
-            }
-        }
-    }
-
-    std::vector<int> path(T, 0);
-    path[T - 1] = lastState;
-    for (int t = T - 2; t >= 0; --t) {
-        // Идём назад по psi и восстанавливаем оптимальный путь.
-        path[t] = psi[t + 1][path[t + 1]];
-        if (path[t] < 0) path[t] = 0; // защита на случай некорректной psi
-    }
-    return path;
 }
 

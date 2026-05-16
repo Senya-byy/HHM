@@ -2,6 +2,30 @@
 
 #include <cmath>
 
+namespace {
+
+double farAt(const std::vector<double>& impostor, double threshold) {
+    if (impostor.empty()) return 0.0;
+    int fa = 0;
+    for (double s : impostor) {
+        // Чужой принят по порогу.
+        if (s >= threshold) ++fa;
+    }
+    return static_cast<double>(fa) / static_cast<double>(impostor.size());
+}
+
+double frrAt(const std::vector<double>& genuine, double threshold) {
+    if (genuine.empty()) return 0.0;
+    int fr = 0;
+    for (double s : genuine) {
+        // Свой отклонён по порогу.
+        if (s < threshold) ++fr;
+    }
+    return static_cast<double>(fr) / static_cast<double>(genuine.size());
+}
+
+} // namespace
+
 // Metrics.cpp — реализация FAR/FRR/EER.
 ScoreStats Metrics::meanStddev(const std::vector<double>& v) {
     ScoreStats st;
@@ -17,26 +41,6 @@ ScoreStats Metrics::meanStddev(const std::vector<double>& v) {
     }
     st.stddev = std::sqrt(s2 / static_cast<double>(v.size() - 1));
     return st;
-}
-
-double Metrics::farAt(const std::vector<double>& impostor, double threshold) {
-    if (impostor.empty()) return 0.0;
-    int fa = 0;
-    for (double s : impostor) {
-        // Чужой принят по порогу.
-        if (s >= threshold) ++fa;
-    }
-    return static_cast<double>(fa) / static_cast<double>(impostor.size());
-}
-
-double Metrics::frrAt(const std::vector<double>& genuine, double threshold) {
-    if (genuine.empty()) return 0.0;
-    int fr = 0;
-    for (double s : genuine) {
-        // Свой отклонён по порогу.
-        if (s < threshold) ++fr;
-    }
-    return static_cast<double>(fr) / static_cast<double>(genuine.size());
 }
 
 EerResult Metrics::findEer(const std::vector<double>& genuine,
@@ -80,4 +84,3 @@ EerResult Metrics::findEer(const std::vector<double>& genuine,
     r.eer = 0.5 * (bestFar + bestFrr);
     return r;
 }
-

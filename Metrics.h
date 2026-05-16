@@ -23,15 +23,8 @@ public:
     // mean/std для отчёта.
     static ScoreStats meanStddev(const std::vector<double>& v);
 
-    // FAR: доля чужих, принятых по порогу.
-    static double farAt(const std::vector<double>& impostor, double threshold);
-
-    // FRR: доля своих, отклонённых по порогу.
-    static double frrAt(const std::vector<double>& genuine, double threshold);
-
     // Поиск EER перебором порогов (шаг задаётся в config.h).
     static EerResult findEer(const std::vector<double>& genuine,
                              const std::vector<double>& impostor,
                              double step);
 };
-

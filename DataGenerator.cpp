@@ -7,19 +7,16 @@ DataGenerator::DataGenerator(unsigned int seed)
     : rng_(seed) {
     // Профили пользователей из ТЗ (μ и σ для каждого признака).
 
-    anna_.name = "Anna (legit)";
     anna_.muV = 120;   anna_.sigmaV = 30;
     anna_.muDt = 0.40; anna_.sigmaDt = 0.10;
     anna_.muDur = 0.10; anna_.sigmaDur = 0.03;
     anna_.muAngle = 90; anna_.sigmaAngle = 20;
 
-    boris_.name = "Boris (impostor)";
     boris_.muV = 200;  boris_.sigmaV = 50;
     boris_.muDt = 0.25; boris_.sigmaDt = 0.08;
     boris_.muDur = 0.07; boris_.sigmaDur = 0.02;
     boris_.muAngle = 100; boris_.sigmaAngle = 30;
 
-    clara_.name = "Clara (impostor)";
     clara_.muV = 80;   clara_.sigmaV = 20;
     clara_.muDt = 0.60; clara_.sigmaDt = 0.15;
     clara_.muDur = 0.15; clara_.sigmaDur = 0.04;
@@ -48,7 +45,7 @@ Sequence DataGenerator::generateSequence(const UserProfile& p, int length) {
     Sequence seq;
     seq.reserve(static_cast<std::size_t>(length));
     for (int t = 0; t < length; ++t) {
-        Sample s;
+        Observation s;
         // обрезка по границам 
         s.v = clamp(nv(rng_), 10.0, 400.0);
         s.dt = clamp(ndt(rng_), 0.05, 2.0);
@@ -84,4 +81,3 @@ Dataset DataGenerator::generateDataset(int trainSessionsPerUser,
     }
     return ds;
 }
-

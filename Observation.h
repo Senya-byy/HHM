@@ -3,7 +3,6 @@
 #pragma once
 
 #include <array>
-#include <string>
 #include <vector>
 
 // Observation — одно наблюдение x_t = (v, dt, duration, angle).
@@ -16,14 +15,8 @@ struct Observation final {
     static constexpr int kDim = 4;
 
     std::array<double, kDim> asVector() const noexcept {
-        // Удобно для HMM: доступ к координатам x[d].
         return {v, dt, duration, angle};
     }
-
-    std::string toString() const;
 };
 
-// Алиасы: Sample и Sequence.
-using Sample = Observation;
-using Sequence = std::vector<Sample>;
-
+using Sequence = std::vector<Observation>;
