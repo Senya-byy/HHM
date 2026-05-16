@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace {
 
@@ -14,28 +15,9 @@ const double kLog2Pi = std::log(2.0 * kPi);
 
 using Matrix4 = std::array<std::array<double, Observation::kDim>, Observation::kDim>;
 
-// Вспомогательные функции для матриц 4×4.
-Matrix4 makeZero4() {
-    Matrix4 m{};
-    for (int i = 0; i < Observation::kDim; ++i) {
-        for (int j = 0; j < Observation::kDim; ++j) {
-            m[i][j] = 0.0;
-        }
-    }
-    return m;
-}
-
-Matrix4 makeIdentity4(double diag) {
-    Matrix4 m = makeZero4();
-    for (int i = 0; i < Observation::kDim; ++i) {
-        m[i][i] = diag;
-    }
-    return m;
-}
-
 // Разложение Холецкого (Σ = L * L^T). Нужно для |Σ| и (x-μ)^T Σ^{-1} (x-μ).
 bool cholesky4(const Matrix4& A, Matrix4& L, double eps = 1e-12) {
-    L = makeZero4();
+    L = {};
     for (int i = 0; i < Observation::kDim; ++i) {
         for (int j = 0; j <= i; ++j) {
             double sum = A[i][j];
@@ -92,14 +74,10 @@ HMM::HMM(int numStates) : N_(numStates) {
     if (N_ <= 0) {
         throw std::invalid_argument("HMM: numStates must be > 0");
     }
-
-    // Инициализируем структуры правильных размеров.
-    // A_ и pi_ должны быть распределениями вероятностей.
-    // Для простого старта задаём их равномерными (потом будет инициализация по данным/EM).
-    A_.assign(N_, std::vector<double>(N_, 1.0 / static_cast<double>(N_))); // инициализируем массив переходных вероятностей
-    pi_.assign(N_, 1.0 / static_cast<double>(N_)); // инициализируем массив начальных вероятностей
-    mu_.assign(N_, {}); // инициализируем массив средних значений
-    cov_.assign(N_, makeIdentity4(1.0)); // инициализируем массив ковариаций
+    A_.assign(N_, std::vector<double>(N_, 0.0));
+    pi_.assign(N_, 0.0);
+    mu_.assign(N_, {});
+    cov_.assign(N_, {});
 }
 
 double HMM::safeLog(double p, double eps) {
@@ -163,9 +141,11 @@ void HMM::initializeFromData(const std::vector<Sequence>& sequences, std::mt1993
     mean.fill(0.0);
     meanSq.fill(0.0);
 
+    std::vector<Observation> pool;
     std::size_t count = 0;
     for (const auto& seq : sequences) {
         for (const auto& o : seq) {
+            pool.push_back(o);
             const auto x = o.asVector();
             for (int d = 0; d < D_; ++d) {
                 mean[d] += x[d];           // сумма x
@@ -200,7 +180,6 @@ void HMM::initializeFromData(const std::vector<Sequence>& sequences, std::mt1993
     pi_.assign(N_, 1.0 / static_cast<double>(N_));
 
     // A
-    A_.assign(N_, std::vector<double>(N_, 0.0));
     for (int i = 0; i < N_; ++i) {
         for (int j = 0; j < N_; ++j) {
             A_[i][j] = (1.0 / static_cast<double>(N_)) + 1e-3 * u01(rng);
@@ -209,11 +188,6 @@ void HMM::initializeFromData(const std::vector<Sequence>& sequences, std::mt1993
     normalizeRows(A_);
 
     // Flatten all observations for sampling initial mu.
-    std::vector<Observation> pool;
-    pool.reserve(count);
-    for (const auto& seq : sequences) {
-        for (const auto& o : seq) pool.push_back(o);
-    }
     std::uniform_int_distribution<std::size_t> pick(0, pool.size() - 1);
 
     for (int i = 0; i < N_; ++i) {
@@ -222,23 +196,33 @@ void HMM::initializeFromData(const std::vector<Sequence>& sequences, std::mt1993
             mu_[i][d] = x0[d];
         }
         // Start with diagonal covariance based on global variances.
-        cov_[i] = makeZero4();
+        cov_[i] = {};
         for (int d = 0; d < D_; ++d) cov_[i][d][d] = std::max(globalVar[d], 1e-2);
     }
 }
 
-double HMM::logLikelihoodForward(const Sequence& x) const {
+void HMM::fillLogB(const Sequence& x, std::vector<std::vector<double>>& logB) const {
     const int T = static_cast<int>(x.size());
+    logB.assign(T, std::vector<double>(N_, 0.0));
+    for (int t = 0; t < T; ++t) {
+        // logB[t][i] = log P(x_t | q_t=i)
+        for (int i = 0; i < N_; ++i) logB[t][i] = logEmissionProb(i, x[t]);
+    }
+}
+
+double HMM::forwardLogLik(const std::vector<std::vector<double>>& logB,
+                          std::vector<std::vector<double>>* logAlpha) const {
+    const int T = static_cast<int>(logB.size());
     if (T == 0) return -std::numeric_limits<double>::infinity();
 
-    // Forward в log-space.
-    std::vector<std::vector<double>> logAlpha(T, std::vector<double>(N_, -std::numeric_limits<double>::infinity()));
+    const double ninf = -std::numeric_limits<double>::infinity();
+    std::vector<std::vector<double>> alpha;
+    std::vector<std::vector<double>>& logAlphaRef = logAlpha ? *logAlpha : alpha;
+    logAlphaRef.assign(T, std::vector<double>(N_, ninf));
 
     // t=0
     for (int i = 0; i < N_; ++i) {
-        const double logPi = safeLog(pi_[i]);
-        const double logB = logEmissionProb(i, x[0]);
-        logAlpha[0][i] = logPi + logB;
+        logAlphaRef[0][i] = safeLog(pi_[i]) + logB[0][i];
     }
 
     // t=1..T-1
@@ -247,14 +231,24 @@ double HMM::logLikelihoodForward(const Sequence& x) const {
             std::vector<double> terms;
             terms.reserve(N_);
             for (int i = 0; i < N_; ++i) {
-                terms.push_back(logAlpha[t - 1][i] + safeLog(A_[i][j]));
+                terms.push_back(logAlphaRef[t - 1][i] + safeLog(A_[i][j]));
             }
-            logAlpha[t][j] = logEmissionProb(j, x[t]) + logSumExp(terms);
+            logAlphaRef[t][j] = logB[t][j] + logSumExp(terms);
         }
     }
 
     // log P(X|λ) = logSumExp_i logAlpha[T-1][i]
-    return logSumExp(logAlpha[T - 1]);
+    return logSumExp(logAlphaRef[T - 1]);
+}
+
+double HMM::logLikelihoodForward(const Sequence& x) const {
+    const int T = static_cast<int>(x.size());
+    if (T == 0) return -std::numeric_limits<double>::infinity();
+
+    // Forward в log-space.
+    std::vector<std::vector<double>> logB;
+    fillLogB(x, logB);
+    return forwardLogLik(logB, nullptr);
 }
 
 void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
@@ -281,11 +275,11 @@ void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
         std::vector<double> A_den(N_, 0.0);
 
         std::vector<std::array<double, Observation::kDim>> sumX(N_);
-        std::vector<Matrix4> sumXXT(N_, makeZero4());
+        std::vector<Matrix4> sumXXT(N_);
         std::vector<double> gammaSum(N_, 0.0);
         for (int i = 0; i < N_; ++i) {
             sumX[i].fill(0.0);
-            sumXXT[i] = makeZero4();
+            sumXXT[i] = {};
         }
 
         for (const auto& x : sequences) {
@@ -293,33 +287,14 @@ void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
             if (T == 0) continue;
 
             // Предварительно посчитаем logB[t][i] для ускорения.
-            std::vector<std::vector<double>> logB(T, std::vector<double>(N_, 0.0));
-            for (int t = 0; t < T; ++t) {
-                // logB[t][i] = log P(x_t | q_t=i)
-                for (int i = 0; i < N_; ++i) logB[t][i] = logEmissionProb(i, x[t]);
-            }
+            std::vector<std::vector<double>> logB;
+            fillLogB(x, logB);
 
             // Forward (log-space).
-            std::vector<std::vector<double>> logAlpha(T, std::vector<double>(N_, -std::numeric_limits<double>::infinity()));
+            std::vector<std::vector<double>> logAlpha;
             // Инициализация t=0:
             // logAlpha[0][i] = log(pi[i]) + logB[0][i]
-            for (int i = 0; i < N_; ++i) logAlpha[0][i] = safeLog(pi_[i]) + logB[0][i];
-            for (int t = 1; t < T; ++t) {
-                for (int j = 0; j < N_; ++j) {
-                    std::vector<double> terms;
-                    terms.reserve(N_);
-                    for (int i = 0; i < N_; ++i) {
-                        // Добавляем вклад пути, который в момент t-1 был в состоянии i,
-                        // а затем сделал переход i->j.
-                        terms.push_back(logAlpha[t - 1][i] + safeLog(A_[i][j]));
-                    }
-                    // logAlpha[t][j] = logB[t][j] + logSumExp_i( logAlpha[t-1][i] + logA[i][j] )
-                    logAlpha[t][j] = logB[t][j] + logSumExp(terms);
-                }
-            }
-
-            // logLik = log P(X|λ) = logSumExp_i logAlpha[T-1][i]
-            const double logLik = logSumExp(logAlpha[T - 1]);
+            const double logLik = forwardLogLik(logB, &logAlpha);
 
             // Backward (log-space).
             // beta[t][i] = P(x_{t+1}..x_{T-1} | q_t=i, λ)
@@ -431,7 +406,7 @@ void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
             }
 
             // Σ = E[xx^T] - μ μ^T, then add floor to diagonal.
-            cov_[i] = makeZero4();
+            cov_[i] = {};
             for (int a = 0; a < D_; ++a) {
                 for (int b = 0; b < D_; ++b) {
                     cov_[i][a][b] = (sumXXT[i][a][b] / den) - (mu_[i][a] * mu_[i][b]);
@@ -445,4 +420,3 @@ void HMM::trainBaumWelch(const std::vector<Sequence>& sequences,
 
     }
 }
-

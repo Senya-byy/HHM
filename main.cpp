@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -25,77 +26,12 @@ struct ModelReport final {
     double avgVerifyMicros = 0.0;
 };
 
-// Среднее время одного вызова logLikelihood для цепи 1-го порядка (мкс).
-// Сначала прогоняем все «свои» последовательности, потом все «чужие» — так проще читать.
-static double avgVerifyMicrosMarkov1(
-    const MarkovChain1& mc,
-    const std::vector<std::vector<int>>& genuine,
-    const std::vector<std::vector<int>>& impostor) {
-    const int nG = static_cast<int>(genuine.size());
-    const int nI = static_cast<int>(impostor.size());
-    const int reps = nG + nI;
-    if (reps <= 0) return 0.0;
-
+// Среднее время одного вызова score-функции (мкс).
+static double avgVerifyMicros(const std::function<void()>& runAll) {
     const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < nG; ++i) {
-        (void)mc.logLikelihood(genuine[static_cast<std::size_t>(i)]);
-    }
-    for (int i = 0; i < nI; ++i) {
-        (void)mc.logLikelihood(impostor[static_cast<std::size_t>(i)]);
-    }
+    runAll();
     const auto t1 = std::chrono::steady_clock::now();
-
-    const double totalMicros =
-        std::chrono::duration<double, std::micro>(t1 - t0).count();
-    return totalMicros / static_cast<double>(reps);
-}
-
-// То же для цепи 2-го порядка.
-static double avgVerifyMicrosMarkov2(
-    const MarkovChain2& mc,
-    const std::vector<std::vector<int>>& genuine,
-    const std::vector<std::vector<int>>& impostor) {
-    const int nG = static_cast<int>(genuine.size());
-    const int nI = static_cast<int>(impostor.size());
-    const int reps = nG + nI;
-    if (reps <= 0) return 0.0;
-
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < nG; ++i) {
-        (void)mc.logLikelihood(genuine[static_cast<std::size_t>(i)]);
-    }
-    for (int i = 0; i < nI; ++i) {
-        (void)mc.logLikelihood(impostor[static_cast<std::size_t>(i)]);
-    }
-    const auto t1 = std::chrono::steady_clock::now();
-
-    const double totalMicros =
-        std::chrono::duration<double, std::micro>(t1 - t0).count();
-    return totalMicros / static_cast<double>(reps);
-}
-
-// Среднее время одного forward-прохода HMM (мкс).
-static double avgVerifyMicrosHMM(
-    const HMM& hmm,
-    const std::vector<Sequence>& genuine,
-    const std::vector<Sequence>& impostor) {
-    const int nG = static_cast<int>(genuine.size());
-    const int nI = static_cast<int>(impostor.size());
-    const int reps = nG + nI;
-    if (reps <= 0) return 0.0;
-
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < nG; ++i) {
-        (void)hmm.logLikelihoodForward(genuine[static_cast<std::size_t>(i)]);
-    }
-    for (int i = 0; i < nI; ++i) {
-        (void)hmm.logLikelihoodForward(impostor[static_cast<std::size_t>(i)]);
-    }
-    const auto t1 = std::chrono::steady_clock::now();
-
-    const double totalMicros =
-        std::chrono::duration<double, std::micro>(t1 - t0).count();
-    return totalMicros / static_cast<double>(reps);
+    return std::chrono::duration<double, std::micro>(t1 - t0).count();
 }
 
 void writeModelSection(std::ostream& out, const ModelReport& r) {
@@ -111,6 +47,23 @@ void writeModelSection(std::ostream& out, const ModelReport& r) {
         << ", std=" << r.eer.genuine.stddev << "\n";
     out << "  Чужие: mean=" << std::setprecision(3) << r.eer.impostor.mean
         << ", std=" << r.eer.impostor.stddev << "\n\n";
+}
+
+static std::vector<std::vector<int>> encodeAll(const Quantizer& q,
+                                               const std::vector<Sequence>& seqs) {
+    std::vector<std::vector<int>> out;
+    out.reserve(seqs.size());
+    for (const auto& seq : seqs) out.push_back(q.encodeSequence(seq));
+    return out;
+}
+
+template<typename Model>
+static std::vector<double> scoresMarkov(const Model& model,
+                                        const std::vector<std::vector<int>>& seqs) {
+    std::vector<double> s;
+    s.reserve(seqs.size());
+    for (const auto& seq : seqs) s.push_back(model.logLikelihood(seq));
+    return s;
 }
 
 } // namespace
@@ -129,17 +82,9 @@ int main() {
     Quantizer q;
     q.fit(ds.trainLegit);
 
-    std::vector<std::vector<int>> trainDiscrete;
-    trainDiscrete.reserve(ds.trainLegit.size());
-    for (const auto& seq : ds.trainLegit) trainDiscrete.push_back(q.encodeSequence(seq));
-
-    std::vector<std::vector<int>> testGenuineDiscrete;
-    testGenuineDiscrete.reserve(ds.testGenuine.size());
-    for (const auto& seq : ds.testGenuine) testGenuineDiscrete.push_back(q.encodeSequence(seq));
-
-    std::vector<std::vector<int>> testImpostorDiscrete;
-    testImpostorDiscrete.reserve(ds.testImpostor.size());
-    for (const auto& seq : ds.testImpostor) testImpostorDiscrete.push_back(q.encodeSequence(seq));
+    const auto trainDiscrete = encodeAll(q, ds.trainLegit);
+    const auto testGenuineDiscrete = encodeAll(q, ds.testGenuine);
+    const auto testImpostorDiscrete = encodeAll(q, ds.testImpostor);
 
     // -----------------------
     // Markov chain (1st order)
@@ -157,13 +102,14 @@ int main() {
     }
 
     std::cout << "Evaluating Markov chain (1st order)...\n";
-    std::vector<double> sG1, sI1;
-    sG1.reserve(ds.testGenuine.size());
-    sI1.reserve(ds.testImpostor.size());
-    for (const auto& seq : testGenuineDiscrete) sG1.push_back(mc1.logLikelihood(seq));
-    for (const auto& seq : testImpostorDiscrete) sI1.push_back(mc1.logLikelihood(seq));
+    const auto sG1 = scoresMarkov(mc1, testGenuineDiscrete);
+    const auto sI1 = scoresMarkov(mc1, testImpostorDiscrete);
     rep1.eer = Metrics::findEer(sG1, sI1, cfg::THRESHOLD_STEP);
-    rep1.avgVerifyMicros = avgVerifyMicrosMarkov1(mc1, testGenuineDiscrete, testImpostorDiscrete);
+    const int reps1 = static_cast<int>(sG1.size() + sI1.size());
+    rep1.avgVerifyMicros = avgVerifyMicros([&] {
+        for (const auto& seq : testGenuineDiscrete) (void)mc1.logLikelihood(seq);
+        for (const auto& seq : testImpostorDiscrete) (void)mc1.logLikelihood(seq);
+    }) / static_cast<double>(reps1 > 0 ? reps1 : 1);
 
     // -----------------------
     // Markov chain (2nd order)
@@ -180,13 +126,14 @@ int main() {
     }
 
     std::cout << "Evaluating Markov chain (2nd order)...\n";
-    std::vector<double> sG2, sI2;
-    sG2.reserve(ds.testGenuine.size());
-    sI2.reserve(ds.testImpostor.size());
-    for (const auto& seq : testGenuineDiscrete) sG2.push_back(mc2.logLikelihood(seq));
-    for (const auto& seq : testImpostorDiscrete) sI2.push_back(mc2.logLikelihood(seq));
+    const auto sG2 = scoresMarkov(mc2, testGenuineDiscrete);
+    const auto sI2 = scoresMarkov(mc2, testImpostorDiscrete);
     rep2.eer = Metrics::findEer(sG2, sI2, cfg::THRESHOLD_STEP);
-    rep2.avgVerifyMicros = avgVerifyMicrosMarkov2(mc2, testGenuineDiscrete, testImpostorDiscrete);
+    const int reps2 = static_cast<int>(sG2.size() + sI2.size());
+    rep2.avgVerifyMicros = avgVerifyMicros([&] {
+        for (const auto& seq : testGenuineDiscrete) (void)mc2.logLikelihood(seq);
+        for (const auto& seq : testImpostorDiscrete) (void)mc2.logLikelihood(seq);
+    }) / static_cast<double>(reps2 > 0 ? reps2 : 1);
 
     // -----------------------
     // Continuous HMM
@@ -211,7 +158,11 @@ int main() {
     for (const auto& seq : ds.testGenuine) sG3.push_back(hmm.logLikelihoodForward(seq));
     for (const auto& seq : ds.testImpostor) sI3.push_back(hmm.logLikelihoodForward(seq));
     rep3.eer = Metrics::findEer(sG3, sI3, cfg::THRESHOLD_STEP);
-    rep3.avgVerifyMicros = avgVerifyMicrosHMM(hmm, ds.testGenuine, ds.testImpostor);
+    const int reps3 = static_cast<int>(sG3.size() + sI3.size());
+    rep3.avgVerifyMicros = avgVerifyMicros([&] {
+        for (const auto& seq : ds.testGenuine) (void)hmm.logLikelihoodForward(seq);
+        for (const auto& seq : ds.testImpostor) (void)hmm.logLikelihoodForward(seq);
+    }) / static_cast<double>(reps3 > 0 ? reps3 : 1);
 
     // -----------------------
     // Report
